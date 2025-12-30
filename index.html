@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>跨年盛典 2026</title>
+    <style>
+        /* --- 基础样式 --- */
+        body {
+            margin: 0;
+            padding: 0;
+            background: #000;
+            overflow: hidden; /* 防止滚动条出现 */
+            font-family: 'Segoe UI', 'Roboto', sans-serif;
+        }
+
+        canvas {
+            display: block;
+            cursor: crosshair; /* 鼠标变为十字准星，提示可点击 */
+        }
+
+        /* --- 倒计时容器样式 --- */
+        #ui-container {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: #fff;
+            z-index: 10;
+            pointer-events: none; /* 让鼠标点击穿透文字直接触发烟花 */
+            mix-blend-mode: screen; /* 混合模式，让文字融入背景光效 */
+        }
+
+        /* --- 标题样式 --- */
+        h1 {
+            font-size: 3rem;
+            margin: 0;
+            font-weight: 300;
+            letter-spacing: 0.2em;
+            text-transform: uppercase;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.5), 
+                         0 0 20px rgba(255, 255, 255, 0.3), 
+                         0 0 30px rgba(226, 225, 225, 0.3);
+            animation: breathe 4s infinite ease-in-out;
+        }
+
+        /* --- 时间数字样式 --- */
+        #countdown {
+            font-size: 6rem;
+            font-weight: 700;
+            margin-top: 20px;
+            font-family: 'Courier New', Courier, monospace; /* 等宽字体防止数字跳动 */
+            background: linear-gradient(to bottom, #fff, #aeeeee);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-shadow: 0 0 20px rgba(100, 200, 255, 0.6);
+        }
+
+        /* --- 祝福语样式 (倒计时结束后显示) --- */
+        #message {
+            display: none;
+            font-size: 5rem;
+            color: #ffD700;
+            text-shadow: 0 0 30px #ff4500;
+            animation: zoomIn 1s ease-out;
+        }
+
+        /* --- 简单的呼吸动画 --- */
+        @keyframes breathe {
+            0%, 100% { opacity: 0.8; transform: scale(1); }
+            50% { opacity: 1; transform: scale(1.02); }
+        }
+        
+        @keyframes zoomIn {
+            0% { transform: scale(0.1); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        /* 移动端适配 */
+        @media (max-width: 768px) {
+            h1 { font-size: 1.5rem; }
+            #countdown { font-size: 3rem; }
+            #message { font-size: 2.5rem; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <h1 id="title-text">距离 2026 新年还有</h1>
+        <div id="countdown">00:00:00</div>
+        <div id="message">新年快乐!</div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+<script>
+/**
+ * ------------------------------------------------------------------
+ * 系统配置区域 (Configuration)
+ * 方便后续维护和调整参数
+ * ------------------------------------------------------------------
+ */
+const CONFIG = {
+    particleCount: 150,    // 每次爆炸产生的粒子数量（越大越华丽，但消耗性能）
+    gravity: 0.05,         // 重力系数
+    friction: 0.96,        // 空气阻力（1为无阻力，越小消失越快）
+    colors: [              // 烟花配色方案
+        '#ff0043', '#14fc56', '#1e90ff', '#e2d810', '#ff5a00', '#ad4379', '#ffffff' 
+    ],
+    autoLaunchRate: 0.05,  // 自动发射频率 (0-1)
+    targetYear: 2026       // 目标年份
+};
+
+/**
+ * ------------------------------------------------------------------
+ * 核心类定义 (Classes)
+ * ------------------------------------------------------------------
+ */
+
+// 基础工具函数
+const random = (min, max) => Math.random() * (max - min) + min;
+
+// 1. 烟花弹类 (Firework): 负责从底部升空到目标点的过程
+class Firework {
+    constructor(sx, sy, tx, ty) {
+        this.x = sx;         // 起点 x
+        this.y = sy;         // 起点 y
+        this.sx = sx;        // 备份起点
+        this.sy = sy;        // 备份起点
+        this.tx = tx;        // 目标点 x
+        this.ty = ty;        // 目标点 y
+        this.distanceToTarget = this.calculateDistance(sx, sy, tx, ty);
+        this.distanceTraveled = 0;
+        this.coordinates = []; // 轨迹坐标记录
+        this.coordinateCount = 3; // 轨迹长度
+        
+        // 填充初始轨迹
+        while(this.coordinateCount--) {
+            this.coordinates.push([this.x, this.y]);
+        }
+        
+        this.angle = Math.atan2(ty - sy, tx - sx);
+        this.speed = 2;
+        this.acceleration = 1.05;
+        this.brightness = random(50, 70);
+        this.targetRadius = 1;
+    }
+
+    // 更新位置
+    update(index) {
+        // 移除轨迹尾部，加入当前位置
+        this.coordinates.pop();
+        this.coordinates.unshift([this.x, this.y]);
+
+        // 加速逻辑
+        if (this.targetRadius < 8) {
+            this.targetRadius += 0.3;
+        } else {
+            this.targetRadius = 1;
+        }
+        
+        this.speed *= this.acceleration;
+        
+        const vx = Math.cos(this.angle) * this.speed;
+        const vy = Math.sin(this.angle) * this.speed;
+        
+        this.distanceTraveled = this.calculateDistance(this.sx, this.sy, this.x + vx, this.y + vy);
+        
+        // 如果到达目标点，则爆炸
+        if (this.distanceTraveled >= this.distanceToTarget) {
+            createParticles(this.tx, this.ty); // 触发爆炸
+            fireworks.splice(index, 1);       // 移除烟花弹
+        } else {
+            this.x += vx;
+            this.y += vy;
+        }
+    }
+
+    // 绘制烟花弹
+    draw() {
+        ctx.beginPath();
+        // 绘制轨迹（从轨迹最老点到当前点）
+        ctx.moveTo(this.coordinates[this.coordinates.length - 1][0], this.coordinates[this.coordinates.length - 1][1]);
+        ctx.lineTo(this.x, this.y);
+        ctx.strokeStyle = 'hsl(' + hue + ', 100%, ' + this.brightness + '%)';
+        ctx.stroke();
+        
+        // 绘制目标点闪烁圈
+        ctx.beginPath();
+        ctx.arc(this.tx, this.ty, this.targetRadius, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    calculateDistance(p1x, p1y, p2x, p2y) {
+        return Math.sqrt(Math.pow(p2x - p1x, 2) + Math.pow(p2y - p1y, 2));
+    }
+}
+
+// 2. 粒子类 (Particle): 负责爆炸后的效果
+class Particle {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.coordinates = [];
+        this.coordinateCount = 5; // 粒子拖尾长度
+        
+        while(this.coordinateCount--) {
+            this.coordinates.push([this.x, this.y]);
+        }
+        
+        // 随机角度和速度
+        this.angle = random(0, Math.PI * 2);
+        this.speed = random(1, 10);
+        
+        this.friction = CONFIG.friction;
+        this.gravity = CONFIG.gravity;
+        
+        // 色彩变幻 (H: 0-360, S: 100%, L: 50-80%)
+        this.hue = random(hue - 50, hue + 50);
+        this.brightness = random(50, 80);
+        this.alpha = 1; // 透明度
+        this.decay = random(0.015, 0.03); // 消失速率
+    }
+
+    update(index) {
+        this.coordinates.pop();
+        this.coordinates.unshift([this.x, this.y]);
+        
+        this.speed *= this.friction;
+        this.x += Math.cos(this.angle) * this.speed;
+        this.y += Math.sin(this.angle) * this.speed + this.gravity;
+        
+        this.alpha -= this.decay; // 逐渐消失
+        
+        if (this.alpha <= this.decay) {
+            particles.splice(index, 1);
+        }
+    }
+
+    draw() {
+        ctx.beginPath();
+        ctx.moveTo(this.coordinates[this.coordinates.length - 1][0], this.coordinates[this.coordinates.length - 1][1]);
+        ctx.lineTo(this.x, this.y);
+        ctx.strokeStyle = 'hsla(' + this.hue + ', 100%, ' + this.brightness + '%, ' + this.alpha + ')';
+        ctx.stroke();
+    }
+}
+
+/**
+ * ------------------------------------------------------------------
+ * 主程序逻辑 (Main Logic)
+ * ------------------------------------------------------------------
+ */
+
+// 初始化 Canvas
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let cw = window.innerWidth;
+let ch = window.innerHeight;
+
+// 存储数组
+const fireworks = [];
+const particles = [];
+
+// 基础色相 (随时间变化)
+let hue = 120; 
+
+// 计时器变量
+let timerTotal = 80;
+let timerTick = 0;
+
+// 设置画布尺寸
+function setCanvasSize() {
+    cw = window.innerWidth;
+    ch = window.innerHeight;
+    canvas.width = cw;
+    canvas.height = ch;
+}
+window.addEventListener('resize', setCanvasSize);
+setCanvasSize();
+
+// 产生爆炸碎片
+function createParticles(x, y) {
+    let particleCount = CONFIG.particleCount;
+    while(particleCount--) {
+        particles.push(new Particle(x, y));
+    }
+}
+
+// 动画循环
+function loop() {
+    requestAnimationFrame(loop);
+    
+    // 制造拖尾效果：不完全清除画布，而是覆盖一层带透明度的黑色
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)'; // 0.5 决定了拖尾的长短
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.globalCompositeOperation = 'lighter'; // 混合模式：变亮（烟花重叠处更亮）
+    
+    // 绘制和更新
+    let i = fireworks.length;
+    while(i--) {
+        fireworks[i].draw();
+        fireworks[i].update(i);
+    }
+    
+    let j = particles.length;
+    while(j--) {
+        particles[j].draw();
+        particles[j].update(j);
+    }
+    
+    // 自动发射逻辑
+    if (timerTick >= timerTotal) {
+        // 鼠标未点击时，自动随机发射
+        if(!mousedown) {
+            fireworks.push( new Firework(cw / 2, ch, random(0, cw), random(0, ch / 2)) );
+            timerTick = 0;
+        }
+    } else {
+        timerTick++;
+    }
+    
+    // 鼠标点击限制逻辑
+    if (limiterTick >= limiterTotal) {
+        if (mousedown) {
+            fireworks.push( new Firework(cw / 2, ch, mx, my) );
+            limiterTick = 0;
+        }
+    } else {
+        limiterTick++;
+    }
+    
+    // 色相循环
+    hue += 0.5;
+}
+
+// 鼠标交互变量
+let limiterTotal = 5;
+let limiterTick = 0;
+let mousedown = false;
+let mx, my;
+
+canvas.addEventListener('mousemove', function(e) {
+    mx = e.clientX;
+    my = e.clientY;
+});
+canvas.addEventListener('mousedown', function(e) {
+    e.preventDefault();
+    mousedown = true;
+});
+canvas.addEventListener('mouseup', function(e) {
+    e.preventDefault();
+    mousedown = false;
+});
+// 支持触摸屏
+canvas.addEventListener('touchstart', function(e) {
+    e.preventDefault();
+    mousedown = true;
+    mx = e.touches[0].clientX;
+    my = e.touches[0].clientY;
+});
+canvas.addEventListener('touchend', function(e) {
+    e.preventDefault();
+    mousedown = false;
+});
+
+
+/**
+ * ------------------------------------------------------------------
+ * 倒计时逻辑 (Countdown)
+ * ------------------------------------------------------------------
+ */
+function updateCountdown() {
+    const now = new Date();
+    // 自动判断下一年: 如果当前是12月31日23:59:59，目标就是下一秒
+    // 为了稳健，我们手动设置目标为 CONFIG.targetYear 的 1月1日 00:00:00
+    const targetDate = new Date(`January 1, ${CONFIG.targetYear} 00:00:00`).getTime();
+    const distance = targetDate - now.getTime();
+
+    const countdownEl = document.getElementById('countdown');
+    const titleEl = document.getElementById('title-text');
+    const messageEl = document.getElementById('message');
+
+    if (distance < 0) {
+        // --- 跨年时刻 ---
+        titleEl.style.display = 'none';
+        countdownEl.style.display = 'none';
+        messageEl.style.display = 'block';
+        
+        // 疯狂模式：增加自动发射频率
+        timerTotal = 10; 
+        return;
+    }
+
+    const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+    const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+    const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+    const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+
+    // 格式化补零
+    const h = hours < 10 ? "0" + hours : hours;
+    const m = minutes < 10 ? "0" + minutes : minutes;
+    const s = seconds < 10 ? "0" + seconds : seconds;
+
+    // 显示逻辑
+    if (days > 0) {
+        countdownEl.innerHTML = `${days}天 ${h}:${m}:${s}`;
+    } else {
+        countdownEl.innerHTML = `${h}:${m}:${s}`;
+    }
+}
+
+// 启动逻辑
+// 自动修正年份：如果当前时间已经过了2026元旦，自动加1年，防止倒计时为负
+const currentYear = new Date().getFullYear();
+if (new Date() > new Date(`January 1, ${CONFIG.targetYear} 00:00:00`)) {
+    CONFIG.targetYear = currentYear + 1;
+    document.title = `跨年盛典 ${CONFIG.targetYear}`;
+    document.getElementById('title-text').innerText = `距离 ${CONFIG.targetYear} 新年还有`;
+}
+
+setInterval(updateCountdown, 1000);
+updateCountdown();
+loop(); // 启动 Canvas 循环
+
+</script>
+</body>
+</html>
